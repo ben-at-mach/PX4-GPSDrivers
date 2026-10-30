@@ -87,6 +87,8 @@ GPSDriverUBX::GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void
 	_rtcm_in_id(settings.rtcm_in_id),
 	_ppk_output(settings.ppk_output),
 	_raw_output(settings.raw_output),
+	_span_output(settings.span_output),
+	_qa_output(settings.qa_output),
 	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi)
 {
 	decodeInit();
@@ -1038,32 +1040,42 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		return -1;
 	}
 
+	// Optional message groups for the gps_dump stream (QA and PPK workflows).
+	// Every message is set on its own and a rejection is not fatal: which messages exist differs
+	// between receiver firmware versions, and one unsupported message must not restart the driver.
+	// UART1 UBX output is already enabled by the RTCM ID block above.
 	if (_raw_output) {
-		UBX_DEBUG("Configuring RAW output");
-		cfg_valset_msg_size = initCfgValset();
+		UBX_DEBUG("Configuring RAWX + SFRBX output");
 
-		// Enable output protocols on UART1
-		cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1OUTPROT_UBX, 1, cfg_valset_msg_size);
-
-		// Configure RAWX SFRBX SIG COMMS message outputs on UART1
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, 100, cfg_valset_msg_size); // SFRBX
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, 1, cfg_valset_msg_size); // RAWX
-		if (_board == Board::u_blox9_F9P_L1L2) { // F9P doesn't support new cor msg. fw 1.51 adds cor and keeps rtcm
-			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RTCM_UART1, 10, cfg_valset_msg_size); // RTCM
-		} else { // X20P never supported rxm-rtcm
-			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_COR_UART1, 25, cfg_valset_msg_size); // Corrections
-		}
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_UART1, 25, cfg_valset_msg_size); // SIG
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_COMMS_UART1, 50, cfg_valset_msg_size); // COMMS
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, 100, cfg_valset_msg_size); // SPAN
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_SBAS_UART1, 100, cfg_valset_msg_size); // SBAS
-		// more?
-
-		if (!sendMessage(UBX_MSG_CFG_VALSET, _tx_cfg_valset_buf, cfg_valset_msg_size)) {
+		if (cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, 100, "RXM-SFRBX") < 0
+		    || cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, 1, "RXM-RAWX") < 0) {
 			return -1;
 		}
+	}
 
-		if (waitForAck(UBX_MSG_CFG_VALSET, UBX_CONFIG_TIMEOUT, true) < 0) {
+	if (_span_output) {
+		UBX_DEBUG("Configuring MON-SPAN output");
+
+		if (cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, 100, "MON-SPAN") < 0) {
+			return -1;
+		}
+	}
+
+	if (_qa_output) {
+		UBX_DEBUG("Configuring QA output");
+		int ret_qa;
+
+		if (_board == Board::u_blox9_F9P_L1L2) { // F9P doesn't support new cor msg. fw 1.51 adds cor and keeps rtcm
+			ret_qa = cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_RTCM_UART1, 10, "RXM-RTCM");
+
+		} else { // X20P never supported rxm-rtcm
+			ret_qa = cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_COR_UART1, 25, "RXM-COR");
+		}
+
+		if (ret_qa < 0
+		    || cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_UART1, 25, "NAV-SIG") < 0
+		    || cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_MON_COMMS_UART1, 50, "MON-COMMS") < 0
+		    || cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_NAV_SBAS_UART1, 100, "NAV-SBAS") < 0) {
 			return -1;
 		}
 	}
@@ -1313,6 +1325,22 @@ bool GPSDriverUBX::cfgValsetPort(uint32_t key_id, uint8_t value, int &msg_size)
 	}
 
 	return true;
+}
+
+int GPSDriverUBX::cfgOptionalMsgOut(uint32_t key_id, uint8_t rate, const char *name)
+{
+	int msg_size = initCfgValset();
+	cfgValset<uint8_t>(key_id, rate, msg_size);
+
+	if (!sendMessage(UBX_MSG_CFG_VALSET, _tx_cfg_valset_buf, msg_size)) {
+		return -1;
+	}
+
+	if (waitForAck(UBX_MSG_CFG_VALSET, UBX_CONFIG_TIMEOUT, false) < 0) {
+		UBX_WARN("%s output not acknowledged, it may not be supported by this receiver", name);
+	}
+
+	return 0;
 }
 
 int GPSDriverUBX::restartSurveyInPreV27()
