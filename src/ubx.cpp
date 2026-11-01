@@ -87,6 +87,8 @@ GPSDriverUBX::GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void
 	_rtcm_in_id(settings.rtcm_in_id),
 	_ppk_output(settings.ppk_output),
 	_raw_output(settings.raw_output),
+	_rawx_hz(settings.rawx_hz),
+	_sfrbx_div(settings.sfrbx_div),
 	_span_output(settings.span_output),
 	_qa_output(settings.qa_output),
 	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi)
@@ -1024,9 +1026,10 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 	cfg_valset_msg_size = initCfgValset();
 	cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1OUTPROT_UBX, 1, cfg_valset_msg_size);
 	cfgValset<uint8_t>(UBX_CFG_RTCM_DF003_OUT, _rtcm_out_id, cfg_valset_msg_size); // ID out
-	if (_rtcm_in_id == 0)
-	{
+
+	if (_rtcm_in_id == 0) {
 		cfgValset<uint8_t>(UBX_CFG_RTCM_DF003_IN_FILTER, false, cfg_valset_msg_size); // Turn off ID filtering
+
 	} else {
 		cfgValset<uint8_t>(UBX_CFG_RTCM_DF003_IN, _rtcm_in_id, cfg_valset_msg_size); // ID in
 		cfgValset<uint8_t>(UBX_CFG_RTCM_DF003_IN_FILTER, true, cfg_valset_msg_size); // Turn off ID filtering
@@ -1047,8 +1050,18 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 	if (_raw_output) {
 		UBX_DEBUG("Configuring RAWX + SFRBX output");
 
-		if (cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, 100, "RXM-SFRBX") < 0
-		    || cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, 1, "RXM-RAWX") < 0) {
+		// RXM-RAWX is most of the dump stream. A divider on the navigation rate lowers it
+		// while NAV-PVT keeps the full rate.
+		const uint32_t nav_hz = (1000 + rate_meas / 2) / rate_meas;
+		uint32_t rawx_div = 1;
+
+		if (_rawx_hz > 0 && _rawx_hz < nav_hz) {
+			rawx_div = (nav_hz + _rawx_hz / 2) / _rawx_hz;
+			GPS_INFO("RXM-RAWX divider %u at %u Hz navigation rate", (unsigned)rawx_div, (unsigned)nav_hz);
+		}
+
+		if (cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, _sfrbx_div, "RXM-SFRBX") < 0
+		    || cfgOptionalMsgOut(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, (uint8_t)rawx_div, "RXM-RAWX") < 0) {
 			return -1;
 		}
 	}
@@ -1190,7 +1203,7 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1INPROT_NMEA, 0, cfg_valset_msg_size);
 		cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1OUTPROT_UBX, 1, cfg_valset_msg_size);
 		cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1OUTPROT_RTCM3X, 0, cfg_valset_msg_size);
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_RELPOSNED_UART1,1,cfg_valset_msg_size);
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_RELPOSNED_UART1, 1, cfg_valset_msg_size);
 
 		if (!sendMessage(UBX_MSG_CFG_VALSET, _tx_cfg_valset_buf, cfg_valset_msg_size)) {
 			return -1;
