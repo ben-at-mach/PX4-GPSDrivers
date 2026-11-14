@@ -1038,6 +1038,7 @@ public:
 		int32_t rtcm_in_id;
 		bool ppk_output;
 		bool raw_output;
+		uint8_t rawx_hz;
 		bool jam_det_sensitivity_hi;
 		UBXMode mode;
 	};
@@ -1257,6 +1258,7 @@ private:
 	const int32_t _rtcm_in_id {};
 	const bool _ppk_output {};
 	const bool _raw_output {};
+	const uint8_t _rawx_hz {};
 	const bool _jam_det_sensitivity_hi {};
 };
 

@@ -87,6 +87,7 @@ GPSDriverUBX::GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void
 	_rtcm_in_id(settings.rtcm_in_id),
 	_ppk_output(settings.ppk_output),
 	_raw_output(settings.raw_output),
+	_rawx_hz(settings.rawx_hz),
 	_jam_det_sensitivity_hi(settings.jam_det_sensitivity_hi)
 {
 	decodeInit();
@@ -1045,9 +1046,19 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		// Enable output protocols on UART1
 		cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1OUTPROT_UBX, 1, cfg_valset_msg_size);
 
+		uint8_t rawx_divider = 1;
+
+		if (_rawx_hz > 0) {
+			const int nav_hz = 1000 / rate_meas;
+			const int divider = (nav_hz + _rawx_hz / 2) / _rawx_hz;
+			rawx_divider = divider < 1 ? 1 : divider;
+			GPS_INFO("RXM-RAWX divider %u at %d Hz navigation rate", (unsigned)rawx_divider, nav_hz);
+		}
+
 		// Configure RAWX SFRBX SIG COMMS message outputs on UART1
 		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, 100, cfg_valset_msg_size); // SFRBX
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, 1, cfg_valset_msg_size); // RAWX
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, rawx_divider, cfg_valset_msg_size); // RAWX
+
 		if (_board == Board::u_blox9_F9P_L1L2) { // F9P doesn't support new cor msg. fw 1.51 adds cor and keeps rtcm
 			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RTCM_UART1, 10, cfg_valset_msg_size); // RTCM
 		} else { // X20P never supported rxm-rtcm
