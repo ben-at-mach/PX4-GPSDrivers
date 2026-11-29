@@ -1038,6 +1038,10 @@ public:
 		int32_t rtcm_in_id;
 		bool ppk_output;
 		bool raw_output;
+		uint8_t rawx_hz;   ///< RXM-RAWX output rate in Hz, 0 = every navigation epoch
+		uint8_t sfrbx_div; ///< RXM-SFRBX output rate divider, 0 = off
+		bool span_output;
+		bool qa_output;
 		bool jam_det_sensitivity_hi;
 		UBXMode mode;
 	};
@@ -1163,6 +1167,16 @@ private:
 	int initCfgValset();
 
 	/**
+	 * Set the UART1 output rate of one UBX message with its own CFG-VALSET.
+	 * A NAK or missing ACK only prints a warning, because not every receiver firmware has every message.
+	 * @param key_id one of the UBX_CFG_KEY_MSGOUT_*_UART1 constants
+	 * @param rate output rate divider, relative to the navigation rate
+	 * @param name message name for the warning
+	 * @return 0 if the message was sent (acknowledged or not), <0 if sending failed
+	 */
+	int cfgOptionalMsgOut(uint32_t key_id, uint8_t rate, const char *name);
+
+	/**
 	 * Start or restart the survey-in procees. This is only used in RTCM ouput mode.
 	 * It will be called automatically after configuring.
 	 * @return 0 on success, <0 on error
@@ -1257,6 +1271,10 @@ private:
 	const int32_t _rtcm_in_id {};
 	const bool _ppk_output {};
 	const bool _raw_output {};
+	const uint8_t _rawx_hz {};
+	const uint8_t _sfrbx_div {};
+	const bool _span_output {};
+	const bool _qa_output {};
 	const bool _jam_det_sensitivity_hi {};
 };
 
