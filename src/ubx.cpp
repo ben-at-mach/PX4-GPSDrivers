@@ -1041,16 +1041,17 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		return -1;
 	}
 
-	if (_raw_output) {
+	if (_raw_output || _board == Board::u_blox_X20 || _board == Board::u_blox9_F9P_L1L2
+	    || _board == Board::u_blox9_F9P_L1L5) {
 		UBX_DEBUG("Configuring RAW output");
 		cfg_valset_msg_size = initCfgValset();
 
 		// Enable output protocols on UART1
 		cfgValset<uint8_t>(UBX_CFG_KEY_CFG_UART1OUTPROT_UBX, 1, cfg_valset_msg_size);
 
-		uint8_t rawx_divider = 1;
+		uint8_t rawx_divider = _raw_output ? 1 : 0;
 
-		if (_rawx_hz > 0) {
+		if (_raw_output && _rawx_hz > 0) {
 			const int nav_hz = 1000 / rate_meas;
 			const int divider = (nav_hz + _rawx_hz / 2) / _rawx_hz;
 			rawx_divider = divider < 1 ? 1 : divider;
@@ -1058,18 +1059,21 @@ int GPSDriverUBX::configureDevice(const GPSConfig &config, const int32_t uart2_b
 		}
 
 		// Configure RAWX SFRBX SIG COMMS message outputs on UART1
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, 100, cfg_valset_msg_size); // SFRBX
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_SFRBX_UART1, _raw_output ? 100 : 0, cfg_valset_msg_size); // SFRBX
 		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RAWX_UART1, rawx_divider, cfg_valset_msg_size); // RAWX
 
 		if (_board == Board::u_blox9_F9P_L1L2) { // F9P doesn't support new cor msg. fw 1.51 adds cor and keeps rtcm
-			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RTCM_UART1, 10, cfg_valset_msg_size); // RTCM
+			// Keep native correction status enabled when RAW output is off.
+			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_RTCM_UART1, _raw_output ? 10 : 1, cfg_valset_msg_size); // RTCM
+
 		} else { // X20P never supported rxm-rtcm
-			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_COR_UART1, 25, cfg_valset_msg_size); // Corrections
+			cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_RXM_COR_UART1, _raw_output ? 25 : 0, cfg_valset_msg_size); // Corrections
 		}
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_UART1, 25, cfg_valset_msg_size); // SIG
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_COMMS_UART1, 50, cfg_valset_msg_size); // COMMS
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, 100, cfg_valset_msg_size); // SPAN
-		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_SBAS_UART1, 100, cfg_valset_msg_size); // SBAS
+
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_SIG_UART1, _raw_output ? 25 : 0, cfg_valset_msg_size); // SIG
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_COMMS_UART1, _raw_output ? 50 : 0, cfg_valset_msg_size); // COMMS
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_MON_SPAN_UART1, _raw_output ? 100 : 0, cfg_valset_msg_size); // SPAN
+		cfgValset<uint8_t>(UBX_CFG_KEY_MSGOUT_UBX_NAV_SBAS_UART1, _raw_output ? 100 : 0, cfg_valset_msg_size); // SBAS
 		// more?
 
 		if (!sendMessage(UBX_MSG_CFG_VALSET, _tx_cfg_valset_buf, cfg_valset_msg_size)) {
