@@ -114,6 +114,14 @@ enum class GPSCallbackType {
 	 * return: ignored
 	 */
 	setClock,
+
+	/**
+	 * Got a decoded RAWX report from a checksum-validated message.
+	 * data1: pointer to sensor_gnss_rawx_s
+	 * data2: report size in bytes
+	 * return: ignored
+	 */
+	gotRawxMessage,
 };
 
 enum class GPSRestartType {
@@ -312,6 +320,11 @@ protected:
 	void gotRTCMMessage(uint8_t *buf, int buf_length)
 	{
 		_callback(GPSCallbackType::gotRTCMMessage, buf, buf_length, _callback_user);
+	}
+
+	void gotRawxMessage(sensor_gnss_rawx_s &rawx)
+	{
+		_callback(GPSCallbackType::gotRawxMessage, &rawx, sizeof(rawx), _callback_user);
 	}
 
 	/** got a relative position message from the device */

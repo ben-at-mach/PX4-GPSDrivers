@@ -69,11 +69,13 @@
 #define UBX_DEBUG(...)        {/*GPS_WARN(__VA_ARGS__);*/}
 
 GPSDriverUBX::GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void *callback_user,
-			   sensor_gps_s *gps_position, satellite_info_s *satellite_info, Settings settings) :
+			   sensor_gps_s *gps_position, satellite_info_s *satellite_info, Settings settings,
+			   sensor_gnss_rawx_s *rawx_report) :
 	GPSBaseStationSupport(callback, callback_user),
 	_interface(gpsInterface),
 	_gps_position(gps_position),
 	_satellite_info(satellite_info),
+	_rawx_report(rawx_report),
 	_dyn_model(settings.dynamic_model),
 	_dgnss_timeout(settings.dgnss_timeout),
 	_min_cno(settings.min_cno),
@@ -1651,6 +1653,10 @@ GPSDriverUBX::parseChar(const uint8_t b)
 		addByteToChecksum(b);
 
 		switch (_rx_msg) {
+		case UBX_MSG_RXM_RAWX:
+			ret = payloadRxAddRawx(b);	// add a RXM-RAWX payload byte
+			break;
+
 		case UBX_MSG_NAV_SAT:
 			ret = payloadRxAddNavSat(b);	// add a NAV-SAT payload byte
 			break;
@@ -1729,6 +1735,20 @@ GPSDriverUBX::payloadRxInit()
 	_rx_state = UBX_RXMSG_HANDLE;	// handle by default
 
 	switch (_rx_msg) {
+	case UBX_MSG_RXM_RAWX:
+		if (!_rawx_report || !_configured) {
+			_rx_state = UBX_RXMSG_DISABLE;
+			break;
+		}
+
+		if (_rx_payload_length < sizeof(ubx_payload_rx_rxm_rawx_part1_t)
+		    || _rx_payload_length > sizeof(ubx_payload_rx_rxm_rawx_part1_t) + 255U * sizeof(ubx_payload_rx_rxm_rawx_part2_t)
+		    || (_rx_payload_length - sizeof(ubx_payload_rx_rxm_rawx_part1_t)) % sizeof(ubx_payload_rx_rxm_rawx_part2_t) != 0) {
+			_rx_state = UBX_RXMSG_ERROR_LENGTH;
+		}
+
+		break;
+
 	case UBX_MSG_NAV_PVT:
 		if ((_rx_payload_length != UBX_PAYLOAD_RX_NAV_PVT_SIZE_UBX7)		/* u-blox 7 msg format */
 		    && (_rx_payload_length != UBX_PAYLOAD_RX_NAV_PVT_SIZE_UBX8)) {	/* u-blox 8+ msg format */
@@ -2025,6 +2045,70 @@ GPSDriverUBX::payloadRxAdd(const uint8_t b)
 	}
 
 	return ret;
+}
+
+int	// -1 = error, 0 = ok, 1 = payload completed
+GPSDriverUBX::payloadRxAddRawx(const uint8_t b)
+{
+	// Consume rejected frames without writing beyond the small scratch buffer.
+	if (_rx_state != UBX_RXMSG_HANDLE) {
+		return ++_rx_payload_index >= _rx_payload_length;
+	}
+
+	uint8_t *p_buf = (uint8_t *)&_buf;
+	auto &report = *_rawx_report;
+
+	if (_rx_payload_index < sizeof(ubx_payload_rx_rxm_rawx_part1_t)) {
+		p_buf[_rx_payload_index] = b;
+
+		if (_rx_payload_index == sizeof(ubx_payload_rx_rxm_rawx_part1_t) - 1) {
+			const auto &header = _buf.payload_rx_rxm_rawx_part1;
+
+			if (header.version != 1
+			    || _rx_payload_length != sizeof(header) + header.numMeas * sizeof(ubx_payload_rx_rxm_rawx_part2_t)) {
+				_rx_state = UBX_RXMSG_IGNORE;
+
+			} else {
+				// This is working storage only; publish after both checksum bytes pass.
+				memset(&report, 0, sizeof(report));
+				memcpy(&report.rcv_tow, &header.rcvTow, sizeof(report.rcv_tow));
+				report.week = header.week;
+				report.leap_s = header.leapS;
+				report.num_meas = header.numMeas;
+				report.rec_stat = header.recStat;
+				report.version = header.version;
+				memcpy(report.reserved1, header.reserved1, sizeof(report.reserved1));
+			}
+		}
+
+	} else {
+		const unsigned buf_index = (_rx_payload_index - sizeof(ubx_payload_rx_rxm_rawx_part1_t))
+					   % sizeof(ubx_payload_rx_rxm_rawx_part2_t);
+		p_buf[buf_index] = b;
+
+		if (buf_index == sizeof(ubx_payload_rx_rxm_rawx_part2_t) - 1) {
+			const unsigned i = (_rx_payload_index - sizeof(ubx_payload_rx_rxm_rawx_part1_t))
+					   / sizeof(ubx_payload_rx_rxm_rawx_part2_t);
+			const auto &observation = _buf.payload_rx_rxm_rawx_part2;
+			// Preserve floating-point encodings, including invalid values and NaN payloads.
+			memcpy(&report.pr_mes[i], &observation.prMes, sizeof(report.pr_mes[i]));
+			memcpy(&report.cp_mes[i], &observation.cpMes, sizeof(report.cp_mes[i]));
+			memcpy(&report.do_mes[i], &observation.doMes, sizeof(report.do_mes[i]));
+			report.gnss_id[i] = observation.gnssId;
+			report.sv_id[i] = observation.svId;
+			report.sig_id[i] = observation.sigId;
+			report.freq_id[i] = observation.freqId;
+			report.locktime[i] = observation.locktime;
+			report.cno[i] = observation.cno;
+			report.pr_stdev[i] = observation.prStdev;
+			report.cp_stdev[i] = observation.cpStdev;
+			report.do_stdev[i] = observation.doStdev;
+			report.trk_stat[i] = observation.trkStat;
+			report.reserved2[i] = observation.reserved2;
+		}
+	}
+
+	return ++_rx_payload_index >= _rx_payload_length;
 }
 
 int	// -1 = error, 0 = ok, 1 = payload completed
@@ -2336,6 +2420,13 @@ GPSDriverUBX::payloadRxDone()
 
 	// handle message
 	switch (_rx_msg) {
+
+	case UBX_MSG_RXM_RAWX:
+		if (_rawx_report) {
+			gotRawxMessage(*_rawx_report);
+		}
+
+		break;
 
 	case UBX_MSG_NAV_PVT:
 		UBX_TRACE_RXMSG("Rx NAV-PVT");

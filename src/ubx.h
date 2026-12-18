@@ -624,6 +624,38 @@ typedef struct {
 	uint32_t flags;
 } ubx_payload_rx_nav_sat_part2_t;
 
+/* Rx RXM-RAWX Part 1 */
+typedef struct {
+	double   rcvTow;
+	uint16_t week;
+	int8_t   leapS;
+	uint8_t  numMeas;
+	uint8_t  recStat;
+	uint8_t  version;
+	uint8_t  reserved1[2];
+} ubx_payload_rx_rxm_rawx_part1_t;
+
+/* Rx RXM-RAWX Part 2 (repeated) */
+typedef struct {
+	double   prMes;
+	double   cpMes;
+	float    doMes;
+	uint8_t  gnssId;
+	uint8_t  svId;
+	uint8_t  sigId;
+	uint8_t  freqId;
+	uint16_t locktime;
+	uint8_t  cno;
+	uint8_t  prStdev;
+	uint8_t  cpStdev;
+	uint8_t  doStdev;
+	uint8_t  trkStat;
+	uint8_t  reserved2;
+} ubx_payload_rx_rxm_rawx_part2_t;
+
+static_assert(sizeof(ubx_payload_rx_rxm_rawx_part1_t) == 16, "Unexpected RXM-RAWX header size");
+static_assert(sizeof(ubx_payload_rx_rxm_rawx_part2_t) == 32, "Unexpected RXM-RAWX observation size");
+
 /* Rx NAV-STATUS */
 typedef struct {
 	uint32_t iTOW;           /**< GPS Time of Week [ms] */
@@ -978,6 +1010,8 @@ typedef union {
 	ubx_payload_tx_cfg_cfg_t          payload_tx_cfg_cfg;
 	ubx_payload_tx_cfg_gnss_t         payload_tx_cfg_gnss;
 	ubx_payload_rx_nav_relposned_t    payload_rx_nav_relposned;
+	ubx_payload_rx_rxm_rawx_part1_t   payload_rx_rxm_rawx_part1;
+	ubx_payload_rx_rxm_rawx_part2_t   payload_rx_rxm_rawx_part2;
 } ubx_buf_t;
 
 #pragma pack(pop)
@@ -1045,7 +1079,7 @@ public:
 
 	GPSDriverUBX(Interface gpsInterface, GPSCallbackPtr callback, void *callback_user,
 		     sensor_gps_s *gps_position, satellite_info_s *satellite_info,
-		     Settings settings);
+		     Settings settings, sensor_gnss_rawx_s *rawx_report = nullptr);
 
 	virtual ~GPSDriverUBX();
 
@@ -1189,6 +1223,7 @@ private:
 	 * Add payload rx byte
 	 */
 	int payloadRxAdd(const uint8_t b);
+	int payloadRxAddRawx(const uint8_t b);
 	int payloadRxAddMonVer(const uint8_t b);
 	int payloadRxAddNavSat(const uint8_t b);
 	int payloadRxAddNavSvinfo(const uint8_t b);
@@ -1214,6 +1249,7 @@ private:
 	gps_abstime             _disable_cmd_last{0};
 	sensor_gps_s           *_gps_position {nullptr};
 	satellite_info_s       *_satellite_info {nullptr};
+	sensor_gnss_rawx_s     *_rawx_report {nullptr};
 	ubx_ack_state_t         _ack_state{UBX_ACK_IDLE};
 	ubx_buf_t               _buf{};
 	uint8_t                 _tx_cfg_valset_buf[UBX_CFG_VALSET_BUF_SIZE] {};
