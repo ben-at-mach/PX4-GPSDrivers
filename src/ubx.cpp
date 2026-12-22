@@ -2072,6 +2072,10 @@ GPSDriverUBX::payloadRxAddRawx(const uint8_t b)
 			    || _rx_payload_length != sizeof(header) + header.numMeas * sizeof(ubx_payload_rx_rxm_rawx_part2_t)) {
 				_rx_state = UBX_RXMSG_IGNORE;
 
+			} else if (header.numMeas > sensor_gnss_rawx_s::MAX_MEASUREMENTS) {
+				// Consume the whole frame, but never publish a partial epoch.
+				_rx_state = UBX_RXMSG_IGNORE;
+
 			} else {
 				// This is working storage only; publish after both checksum bytes pass.
 				memset(&report, 0, sizeof(report));
